@@ -118,20 +118,32 @@ class BoardGames(Star):
             lambda room: actions.resend(room, time.time(), self.manager.settings),
         )
 
-    @filter.command("认输")
-    async def resign(self, event: AstrMessageEvent):
-        """认输（等待阶段为取消房间）"""
+    async def _act(self, event: AstrMessageEvent, make_plan) -> None:
+        """对局中的指令。不在对局里的人发送时静默忽略，免得刷屏。"""
         if not self._supported(event) or not self._group(event):
             return
         event.stop_event()
-        user = event.get_sender_id()
-        # 不在对局里的人发认输：静默忽略，免得刷屏
         await self.manager.run(
-            self._group(event),
-            str(event.message_obj.message_id),
-            event.bot.api,
-            lambda room: actions.resign(room, user),
+            self._group(event), str(event.message_obj.message_id), event.bot.api, make_plan
         )
+
+    @filter.command("翻页")
+    async def flip(self, event: AstrMessageEvent):
+        """把按钮换到另外半个棋盘"""
+        user, settings = event.get_sender_id(), self.manager.settings
+        await self._act(event, lambda room: actions.flip(room, user, time.time(), settings))
+
+    @filter.command("求和")
+    async def draw(self, event: AstrMessageEvent):
+        """请求和棋；对方已求和时视为同意"""
+        user, settings = event.get_sender_id(), self.manager.settings
+        await self._act(event, lambda room: actions.offer_draw(room, user, time.time(), settings))
+
+    @filter.command("认输")
+    async def resign(self, event: AstrMessageEvent):
+        """认输（等待阶段为取消房间）"""
+        user = event.get_sender_id()
+        await self._act(event, lambda room: actions.resign(room, user))
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("结束棋局")

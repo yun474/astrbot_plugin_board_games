@@ -177,13 +177,8 @@ class GameManager:
             )
             if msg_id:
                 room.store(out.slot, msg_id)
-                if out.kb:
-                    room.activate(out.slot, out.kb)
             else:
                 sent_all = False
-                if out.kb and out.kb not in room.live:
-                    # 可能已送达只是没收到回包：新旧键盘都留着能用
-                    room.live.append(out.kb)
                 if out.slot == "board":
                     # 行动方看不到新棋盘：停表，等有人点棋盘或发 /棋局，不冤枉判负
                     room.paused = True

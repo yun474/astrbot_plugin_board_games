@@ -5,9 +5,8 @@ from __future__ import annotations
 import time
 from urllib.parse import quote
 
-from .games import GAMES, Outcome
+from .games import GAMES, Move, Outcome
 from .room import Room
-from .views import FLIP_LABEL
 
 
 def at(user: str) -> str:
@@ -27,7 +26,7 @@ def cmd_input(text: str, show: str) -> str:
     )
 
 
-RESIGN = cmd_input("/认输", "认输")
+ACTIONS = " · ".join(cmd_input(f"/{name}", name) for name in ("翻页", "求和", "认输"))
 
 
 def waiting(room: Room) -> str:
@@ -45,7 +44,8 @@ def board(room: Room, start: bool = False, note: str = "") -> str:
         lines = [
             f"🎮 **{rules.name} #{room.id}** 对局开始",
             f"{rules.side_icons['w']} {at(w)}　{rules.side_icons['b']} {at(b)}",
-            f"👉 {at(mover)} 先走 · ⏱ {clock(room.deadline)} 前 · {RESIGN}",
+            f"👉 {at(mover)} 先走 · ⏱ {clock(room.deadline)} 前",
+            ACTIONS,
         ]
         return "\n".join(lines)
     lines = [
@@ -58,21 +58,29 @@ def board(room: Room, start: bool = False, note: str = "") -> str:
         second = (second + " ⚠️将军").strip()
     if second:
         lines.append(second)
-    lines.append(f"👉 {at(mover)} 走棋 · ⏱ {clock(room.deadline)} 前 · {RESIGN}")
+    lines += [f"👉 {at(mover)} 走棋 · ⏱ {clock(room.deadline)} 前", ACTIONS]
     return "\n".join(lines)
 
 
-def selected(room: Room, sq: int, here: int, other: int) -> str:
-    rules = room.rules
-    piece = rules.label(room.position.board[sq])
-    text = f"已选 {piece} {rules.display_square(sq)} · 可走 {here + other} 处"
-    if other:
-        text += f"（另半盘 {other} 处，点 {FLIP_LABEL}）"
-    return text
+def _piece(room: Room, sq: int) -> str:
+    return f"{room.rules.label(room.position.board[sq])} {room.rules.display_square(sq)}"
 
 
-def page(room: Room, page_no: int) -> str:
-    return f"查看{room.rules.page_names[page_no]}"
+def selected(room: Room, legal: list[Move]) -> str:
+    sq = room.rules.parse_square(room.selected)
+    count = len({m.to for m in legal if m.frm == sq})
+    return f"已选 {_piece(room, sq)} · 可走 {count} 处"
+
+
+def targets(room: Room, sq: int, moves: list[Move]) -> str:
+    """点了走不到的格子：告诉玩家选中的棋子能去哪。"""
+    names = [room.rules.display_square(t) for t in sorted({m.to for m in moves})]
+    more = f" 等 {len(names)} 处" if len(names) > 12 else ""
+    return f"{_piece(room, sq)} 可走 {'、'.join(names[:12])}{more}"
+
+
+def stuck(room: Room, sq: int) -> str:
+    return f"{_piece(room, sq)} 现在走不了，换一个蓝框棋子"
 
 
 def promotion() -> str:
@@ -139,11 +147,13 @@ def help_text(move_timeout: int) -> str:
         "",
         "## 🕹️ 怎么走棋",
         "1. 点**蓝框**棋子，选中它",
-        "2. 点 **◎** 或**蓝框**敌子，走过去",
+        "2. 在同一棋盘上点落点，走过去",
         "",
-        f"**{FLIP_LABEL}** 换到另半盘 · **取** 取消选中 · **和** 求和",
+        "能过河的棋子选中后，会自动拼出整盘按钮；走错了会提示能走哪里",
         "",
         "## 📋 更多指令",
+        f"- {_cmd('/翻页')} 显示另半盘按钮，选过了河的棋子用",
+        f"- {_cmd('/求和')} 请求和棋",
         f"- {_cmd('/棋局')} 重发棋盘",
         f"- {_cmd('/认输')} 认输或取消等待",
         f"- {_cmd('/战绩')} 我的本群战绩",

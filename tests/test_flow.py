@@ -20,20 +20,31 @@ def new_game(game="xiangqi", now=1000.0):
     return room, deliver(room, plan)
 
 
-def deliver(room, plan):
-    """模拟消息发送成功：启用新键盘。"""
+def deliver(room, plan, log=[0]):  # noqa: B006
+    """模拟消息发送成功：记下消息 ID。"""
     for out in plan.sends:
-        if out.kb:
-            room.activate(out.slot, out.kb)
+        log[0] += 1
+        room.store(out.slot, f"{out.slot}-{log[0]}")
     return plan
 
 
-def press(room, user, op, *args, now=1000.0, ver=None, kb=None, sent=True):
-    """点一个按钮；默认点在最新一组可用的键盘上。"""
-    kb = (room.live or [0])[-1] if kb is None else kb
-    click = decode(encode(room.id, room.ver if ver is None else ver, op, *args, kb=kb))
+def press(room, user, op, *args, now=1000.0, ver=None, sent=True):
+    """点一个按钮。"""
+    click = decode(encode(room.id, room.ver if ver is None else ver, op, *args))
     plan = actions.click(room, user, click, now, S)
     return deliver(room, plan) if sent else plan
+
+
+def labels(out):
+    return ["".join(b.label for b in line) for line in out.keyboard]
+
+
+def flip(room, user):
+    return deliver(room, actions.flip(room, user, 1000.0, S))
+
+
+def draw(room, user):
+    return deliver(room, actions.offer_draw(room, user, 1000.0, S))
 
 
 def test_protocol_roundtrip():
@@ -57,21 +68,19 @@ def test_creator_cannot_join_own_room():
     assert room.state == "waiting"
 
 
-def test_select_then_move_and_stale_buttons():
+def test_select_and_move_on_same_board():
     room, _ = new_game()
-    red = room.players["w"]
-    black = room.players["b"]
-    assert press(room, black, "s", "h8", 1).ack == ACK_DENIED  # 不是黑方的回合
-    plan = press(room, red, "s", "h8", 1)
-    assert plan.sends[0].slot == "op" and "可走" in plan.sends[0].text
-    room.msgs["op"] = "op-msg"
-    old_ver = room.ver
-    plan = press(room, red, "m", "h8-e8")
-    assert room.ver == old_ver + 1 and room.notations[-1] == "炮二平五"
-    assert set(plan.recall) == {"b-msg", "op-msg"}
-    assert plan.sends[0].slot == "board"
-    # 旧版本号的按钮作废
-    assert press(room, black, "s", "h1", 0, ver=old_ver).sends == []
+    red, black = room.players["w"], room.players["b"]
+    assert press(room, black, "p", "h10").ack == ACK_DENIED  # 不是黑方的回合
+    assert press(room, red, "p", "e6").sends == []  # 没选子时点空格没反应
+    plan = press(room, red, "p", "h10")  # 马只能在自己半边走
+    assert plan.sends == [] and room.selected == "h10"  # 选子不发新消息
+    old_ver, board = room.ver, room.msgs["board"]
+    plan = press(room, red, "p", "g8")
+    assert room.ver == old_ver + 1 and room.notations[-1] == "马二进三"
+    assert plan.recall == [board] and plan.sends[0].slot == "board" and room.selected == ""
+    assert press(room, red, "p", "g8", ver=old_ver).sends == []  # 落点连点两下只走一步
+    assert press(room, black, "p", "h1", ver=old_ver).sends == [] and room.selected == ""
 
 
 def test_timeout_passes_turn_then_second_timeout_loses():
@@ -109,11 +118,11 @@ def test_promotion_asks_for_piece():
 def test_reject_and_draw():
     room, _ = new_game()
     red, black = room.players["w"], room.players["b"]
-    press(room, red, "d")
+    draw(room, red)
     room.msgs["req"] = "req-msg"
     plan = press(room, black, "q", room.pending["id"], "n")
     assert plan.recall == ["req-msg"] and "拒绝" in plan.sends[0].text
-    press(room, black, "d")
+    draw(room, black)
     assert press(room, C, "q", room.pending["id"], "y").ack == ACK_DENIED  # 观众不能点
     assert press(room, black, "q", room.pending["id"], "y").ack == ACK_DENIED  # 自己不能同意
     plan = press(room, red, "q", room.pending["id"], "y")
@@ -123,13 +132,13 @@ def test_reject_and_draw():
 def test_draw_offer_once_per_turn():
     room, _ = new_game()
     red, black = room.players["w"], room.players["b"]
-    press(room, red, "d")
+    draw(room, red)
     press(room, black, "q", room.pending["id"], "n")
-    assert press(room, red, "d").sends == []  # 同一回合被拒后不能再刷
+    assert "已经求过" in draw(room, red).sends[0].text  # 同一回合被拒后不能再刷
     press(room, red, "m", "h8-e8")
-    assert press(room, red, "d").sends == []  # 对方还没走，仍是同一回合
+    assert "已经求过" in draw(room, red).sends[0].text  # 对方还没走，仍是同一回合
     press(room, black, "m", "h1-g3")
-    assert press(room, red, "d").sends[0].slot == "req"  # 双方各走一步后可以再提
+    assert draw(room, red).sends[0].slot == "req"  # 双方各走一步后可以再提
 
 
 def test_resign_and_cancel():
@@ -155,26 +164,11 @@ def test_room_persistence_roundtrip():
 def test_board_keyboard_layout():
     room, plan = new_game()
     keyboard = plan.sends[0].keyboard
-    assert len(keyboard) == 5 and all(len(line) == 10 for line in keyboard)
-    assert [line[-1].label for line in keyboard] == ["·", "和", "·", "·", "⇅"]
+    assert len(keyboard) == 5 and all(len(line) == 9 for line in keyboard)
+    assert all(b.perm == "mover" for line in keyboard for b in line)  # 按钮只有棋盘，没有功能键
+    _, plan = new_game("chess")
+    assert [len(line) for line in plan.sends[0].keyboard] == [8] * 5
     assert all(len(b.label) == 1 for line in keyboard for b in line)
-
-
-def test_flip_respects_requested_page():
-    room, _ = new_game()
-    red = room.players["w"]
-    plan = press(room, red, "s", "h10", 1)  # 马的目标都在下半盘
-    assert "可走 2 处" in plan.sends[0].text
-    plan = press(room, red, "f", 0, "h10")  # 主动翻到上半盘，不能被自动翻回来
-    first_row = "".join(b.label for b in plan.sends[0].keyboard[0])
-    assert first_row.startswith("車馬象士将士象馬車")
-
-
-def test_resend_keeps_selection_message():
-    room, _ = new_game()
-    room.msgs["op"] = "op-msg"
-    plan = actions.resend(room, 1000.0, S)
-    assert plan.recall == ["b-msg"] and room.msgs["op"] == "op-msg"
 
 
 def test_display_text():
@@ -182,10 +176,11 @@ def test_display_text():
 
     assert texts.clock(0) == "08:00:00"  # 固定北京时间
     room, _ = new_game("chess")
-    plan = press(room, room.mover(), "s", "e2", 1)
+    press(room, room.mover(), "p", "e2")
+    plan = press(room, room.mover(), "p", "e5")
     assert "e2" in plan.sends[0].text  # 国际象棋坐标用小写
     room, _ = new_game()
-    plan = press(room, room.mover(), "s", "h8", 1)
+    plan = press(room, room.mover(), "p", "h8")
     assert "H8" in plan.sends[0].text  # 象棋坐标与棋盘图一致用大写
 
 
@@ -217,72 +212,110 @@ def test_find_game_and_menus():
     main = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
     commands = re.findall(r'@filter\.command\("(.+?)"', main)
     menu = texts.help_text(100)
-    assert len(commands) == 6
+    assert len(commands) == 8
     assert all(f'text="{quote("/" + c, safe="")}' in menu for c in commands)
-
-
-def test_each_keyboard_works_only_once():
-    room, _ = new_game()
-    red, board = room.players["w"], room.board_kb
-    assert press(room, red, "f", 0, kb=board).sends  # 第一下有效
-    assert press(room, red, "f", 0, kb=board).sends == []  # 手抖的第二下作废
-    op = room.live[-1]
-    assert press(room, red, "s", "h8", 1, kb=op).sends
-    assert press(room, red, "x", kb=op).recall == [] and room.live != [board]  # 旧消息的「取」也作废
-    room.msgs["op"] = "op-msg"
-    selected = room.live[-1]
-    assert press(room, red, "x", kb=selected).recall == ["op-msg"]
-    assert press(room, red, "m", "h8-e8", kb=selected).sends == []  # 取消后不能再用它走子
-    assert press(room, red, "s", "h8", 1, kb=board).sends  # 取消后棋盘可以重新选子
-    last = room.live[-1]
-    assert press(room, red, "m", "h8-e8", kb=last).sends
-    assert press(room, red, "m", "h8-e8", kb=last).sends == [] and len(room.moves) == 1
-
-
-def test_blank_click_and_failed_send_keep_keyboard():
-    room, _ = new_game()
-    red, board = room.players["w"], room.board_kb
-    press(room, red, "n", kb=board)  # 点空格不消耗
-    press(room, red, "s", "h8", 1, kb=board, sent=False)  # 消息没发出去
-    assert press(room, red, "s", "h8", 1, kb=board).sends  # 还能再点，不会卡住
-
-
-def test_resent_board_is_usable_while_selecting():
-    room, _ = new_game()
-    red = room.players["w"]
-    old = room.board_kb
-    press(room, red, "s", "h8", 1)
-    op = room.live[-1]
-    deliver(room, actions.resend(room, 1000.0, S))
-    assert old not in room.live and set(room.live) == {op, room.board_kb}
-    clone = Room.from_dict(room.to_dict())
-    assert clone.live == room.live and clone.board_kb == room.board_kb
-    assert press(room, red, "s", "b8", 1, kb=room.board_kb).sends
-    assert press(room, red, "m", "h8-e8", kb=op).sends == []  # 换选后旧选子消息作废
 
 
 def test_both_offering_draw_is_agreement():
     room, _ = new_game()
-    press(room, room.players["w"], "d")
-    plan = press(room, room.players["b"], "d")
+    draw(room, room.players["w"])
+    plan = draw(room, room.players["b"])
     assert plan.outcome.winner is None and plan.outcome.reason == "双方同意"
-
-
-def test_new_board_usable_even_without_send_result():
-    room, _ = new_game()
-    red, black = room.players["w"], room.players["b"]
-    press(room, red, "m", "h8-e8", sent=False)  # 已送达但没收到回包
-    assert press(room, black, "s", "h1", 0, kb=room.board_kb).sends
 
 
 def test_stale_click_resends_board_only_when_paused():
     room, _ = new_game()
     red, black = room.players["w"], room.players["b"]
-    old = room.board_kb
     press(room, red, "m", "h8-e8", sent=False)
-    assert press(room, red, "s", "h8", 1, ver=1, kb=old).sends == []
+    assert press(room, red, "p", "h8", ver=1).sends == []
     room.paused = True  # 新棋盘没发出去，群里只有旧棋盘
-    assert press(room, C, "n", ver=1, kb=old).ack == ACK_DENIED and room.paused  # 观众不行
-    plan = press(room, black, "n", now=5000.0, ver=1, kb=old)
+    assert press(room, C, "p", "h8", ver=1).ack == ACK_DENIED and room.paused  # 观众不行
+    plan = press(room, black, "p", "h1", now=5000.0, ver=1)
     assert plan.sends[0].slot == "board" and not room.paused and room.deadline == 5100.0
-    assert press(room, black, "n", ver=1, kb=old).sends == []  # 连点只重发一次
+    assert press(room, black, "p", "h1", ver=1).sends == []  # 连点只重发一次
+
+
+def test_crossing_piece_builds_full_board():
+    # 先手方：先发上半边，再补发自己的下半边，上下拼成正向的整盘
+    room, _ = new_game()
+    red, black = room.players["w"], room.players["b"]
+    plan = press(room, red, "p", "h8")
+    assert [o.slot for o in plan.sends] == ["halves", "halves"] and "可走 12 处" in plan.sends[0].text
+    top, bottom = map(labels, plan.sends)
+    assert top[0] == "車馬象士将士象馬車" and bottom[-1] == "车马相仕帅仕相马车"
+    assert top[0][7] == "馬" and top[4][7] == "◎" and bottom[2][7] == "炮"
+    halves = list(room.msgs["halves"])
+    assert press(room, red, "p", "h8").sends == []  # 重复点同一个棋子没有副作用
+    plan = press(room, red, "p", "b10")  # 换成过不了河的马：撤掉整盘
+    assert plan.sends == [] and plan.recall == halves and room.selected == "b10"
+    press(room, red, "p", "h8")
+    press(room, red, "p", "h4")  # 直接点对方半边落子
+    assert room.notations[-1] == "炮二进四" and room.msgs["halves"] == []
+    # 后手方：棋盘消息本来就是上半边，只需接着发下半边
+    plan = press(room, black, "p", "b3")
+    assert len(plan.sends) == 1 and labels(plan.sends[0])[-1] == "车马相仕帅仕相马车"
+
+
+def test_chess_full_board_has_no_repeated_rows():
+    room, _ = new_game("chess")
+    for move in ["e2-e4", "e7-e5"]:
+        press(room, room.mover(), "m", move)
+    assert press(room, room.mover(), "p", "d1").sends == []  # 后只能到 h5，仍在自己这几行里
+    plan = press(room, room.mover(), "p", "f1")  # 象能到 a6
+    assert [len(o.keyboard) for o in plan.sends] == [3, 5]
+    press(room, room.mover(), "p", "c4")
+    plan = press(room, room.mover(), "p", "f8")
+    assert [len(o.keyboard) for o in plan.sends] == [3]  # 上方棋盘消息已有 8–4 行
+
+
+def test_illegal_target_and_stuck_piece_hints():
+    room, _ = new_game()
+    red = room.players["w"]
+    press(room, red, "p", "h10")
+    plan = press(room, red, "p", "e6")
+    assert plan.sends[0].text == "马 H10 可走 G8、I8"
+    assert press(room, red, "p", "e6").sends == [] and room.selected == "h10"  # 同样的提示不重复发
+    old = room.msgs["hint"]
+    plan = press(room, red, "p", "b10")
+    assert old in plan.recall
+    room.fens[-1] = "3k5/9/9/9/9/9/9/9/4R4/R3K4 w - - 0 1"
+    room._positions = []
+    press(room, red, "p", "a10")
+    room.fens[-1] = "4k4/9/9/9/9/9/9/4r4/4N4/R3K4 w - - 0 1"  # 马被牵制，一步都走不了
+    room._positions = []
+    plan = press(room, red, "p", "e9")
+    assert "走不了" in plan.sends[0].text and room.selected == ""  # 不会留着之前选的车
+    assert press(room, red, "p", "a9").sends == [] and len(room.moves) == 0
+
+
+def test_flip_shows_full_board_for_crossed_pieces():
+    room, _ = new_game()
+    red, black = room.players["w"], room.players["b"]
+    plan = flip(room, red)
+    assert [o.slot for o in plan.sends] == ["halves", "halves"] and "第 1–5 行" in plan.sends[0].text
+    old = list(room.msgs["halves"])
+    assert flip(room, red).recall == old
+    assert "没轮到" in flip(room, black).sends[0].text
+    assert flip(room, C).ack == ACK_DENIED and actions.offer_draw(room, C, 1000.0, S).sends == []
+    room.paused = True
+    assert flip(room, red).sends[0].slot == "board" and not room.paused
+
+
+def test_resend_keeps_selection():
+    room, _ = new_game()
+    red = room.players["w"]
+    press(room, red, "p", "h8")
+    old = [room.msgs["board"], *room.msgs["halves"]]
+    plan = deliver(room, actions.resend(room, 1000.0, S))
+    assert plan.recall == old and [o.slot for o in plan.sends] == ["board", "halves", "halves"]
+    clone = Room.from_dict(room.to_dict())
+    assert clone.selected == "h8" and clone.msgs == room.msgs
+    press(clone, red, "p", "e8")
+    assert clone.notations == ["炮二平五"]
+
+
+def test_failed_halves_can_be_requested_again():
+    room, _ = new_game()
+    red = room.players["w"]
+    press(room, red, "p", "h8", sent=False)  # 消息没发出去
+    assert len(press(room, red, "p", "h8").sends) == 2  # 再点一次同一个棋子就补发

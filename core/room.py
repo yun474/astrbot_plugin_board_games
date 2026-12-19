@@ -9,11 +9,11 @@ from .games import GAMES, Move, Rules
 
 WAITING, PLAYING = "waiting", "playing"
 # 回合内会被撤回的消息槽位
-TRANSIENT = ("board", "op", "req", "notes")
+TRANSIENT = ("board", "halves", "op", "hint", "req", "notes")
 
 
 def new_msgs() -> dict[str, Any]:
-    return {"waiting": "", "board": "", "op": "", "req": "", "notes": []}
+    return {"waiting": "", "board": "", "halves": [], "op": "", "hint": "", "req": "", "notes": []}
 
 
 @dataclass
@@ -35,9 +35,8 @@ class Room:
     draw_ply: dict[str, int] = field(default_factory=dict)  # 各方上次求和时的步数
     pending: dict[str, Any] | None = None  # 挂着的求和请求 {"id", "kind": "draw", "by"}
     req_seq: int = 0
-    kb_seq: int = 0  # 键盘编号，每组棋盘按钮一个
-    board_kb: int = 0  # 当前棋盘消息的键盘编号
-    live: list[int] = field(default_factory=list)  # 还能点的键盘编号
+    selected: str = ""  # 行动方选中的格子
+    hint: str = ""  # 当前提示消息的文字，同样的提示不重复发
     msgs: dict[str, Any] = field(default_factory=new_msgs)
     reply: dict[str, Any] | None = None  # 回复凭证，见 qq/sender.py
     # 运行时缓存，不持久化
@@ -92,24 +91,10 @@ class Room:
         self.moves.append(self.rules.move_str(move))
         self.notations.append(notation)
 
-    # ---------- 键盘编号：点一次就失效 ----------
-    def new_kb(self) -> int:
-        self.kb_seq += 1
-        return self.kb_seq
-
-    def activate(self, slot: str, kb: int) -> None:
-        """新键盘发送成功后启用；发送失败时旧键盘继续可用，不会卡住玩家。"""
-        if slot == "board":
-            # 重发棋盘不影响正在进行的选子
-            self.live = [k for k in self.live if k != self.board_kb] + [kb]
-            self.board_kb = kb
-        else:
-            self.live = [kb]
-
     # ---------- 消息槽位 ----------
     def store(self, slot: str, msg_id: str) -> None:
-        if slot == "notes":
-            self.msgs["notes"].append(msg_id)
+        if isinstance(self.msgs.get(slot), list):
+            self.msgs[slot].append(msg_id)
         elif slot in self.msgs:
             self.msgs[slot] = msg_id
 
@@ -118,9 +103,9 @@ class Room:
         ids: list[str] = []
         for slot in slots:
             value = self.msgs.get(slot)
-            if slot == "notes":
-                ids.extend(value or [])
-                self.msgs["notes"] = []
+            if isinstance(value, list):
+                ids.extend(value)
+                self.msgs[slot] = []
             elif value:
                 ids.append(value)
                 self.msgs[slot] = ""

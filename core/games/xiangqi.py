@@ -64,9 +64,8 @@ class XiangqiRules(Rules):
         "R": "车", "N": "马", "B": "相", "A": "仕", "K": "帅", "C": "炮", "P": "兵",
         "r": "車", "n": "馬", "b": "象", "a": "士", "k": "将", "c": "砲", "p": "卒",
     }
-    pages = ((0, 1, 2, 3, 4), (5, 6, 7, 8, 9))
-    page_names = ("上半盘", "下半盘")
-    default_page = {"w": 1, "b": 0}
+    own_rows = {"w": (5, 6, 7, 8, 9), "b": (0, 1, 2, 3, 4)}
+    divider = "楚河　　　　汉界"
 
     # ---------- 坐标与 FEN ----------
     def square_name(self, sq: int) -> str:

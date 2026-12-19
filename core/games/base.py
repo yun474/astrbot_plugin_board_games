@@ -51,10 +51,9 @@ class Rules:
     side_names = {"w": "", "b": ""}
     side_icons = {"w": "", "b": ""}
     labels: dict[str, str] = {}  # 棋子 → 按钮上的单字
-    # 键盘分页：每页显示的行号（0 为最上方），以及各方默认显示的页
-    pages: tuple[tuple[int, ...], ...] = ()
-    page_names: tuple[str, ...] = ()
-    default_page = {"w": 1, "b": 0}
+    # 棋盘消息的按钮显示各方自己半边的行号（0 为最上方），其余的行是另半边
+    own_rows: dict[str, tuple[int, ...]] = {}
+    divider = ""  # 拼整盘时下半块消息的文字
 
     # ---------- 坐标 ----------
     def col(self, sq: int) -> int:
@@ -75,6 +74,10 @@ class Rules:
     def display_square(self, sq: int) -> str:
         """给玩家看的坐标写法。"""
         return self.square_name(sq)
+
+    def rows_name(self, rows: tuple[int, ...]) -> str:
+        first, last = (self.square_name(self.square(0, r))[1:] for r in (rows[0], rows[-1]))
+        return f"第 {first}–{last} 行"
 
     # ---------- 走法字符串（持久化与回调数据共用） ----------
     def move_str(self, move: Move) -> str:

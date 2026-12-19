@@ -8,7 +8,7 @@
 
 ✨ [AstrBot](https://github.com/AstrBotDevs/AstrBot) · QQ 官方机器人 · 中国象棋 / 国际象棋 ✨
 
-[![版本 0.1.0](https://img.shields.io/badge/版本-0.1.0-cba6f7.svg)](CHANGELOG.md)
+[![版本 0.1.1](https://img.shields.io/badge/版本-0.1.1-cba6f7.svg)](CHANGELOG.md)
 [![AstrBot 4.26.0+](https://img.shields.io/badge/AstrBot-4.26.0%2B-f2cd94.svg)](https://github.com/AstrBotDevs/AstrBot)
 [![平台 QQ 官方机器人](https://img.shields.io/badge/平台-QQ%20官方机器人-89b4fa.svg)](https://bot.q.qq.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-a3be8c.svg)](LICENSE)
@@ -24,7 +24,8 @@
 
 ## ✨ 有什么好玩的
 
-- 🔘 **按钮就是棋盘**：点一下棋子，能走的地方自动亮起来，再点一下就落子。
+- 🔘 **按钮就是棋盘**：一格一个按钮，先点棋子，再点落点，在同一张棋盘上就能走完一步。
+- 🧩 **过河拼整盘**：选中能过河的棋子，自动把另外半边也发出来，上下拼成一张完整的棋盘。
 - 🧹 **不刷屏**：走完一步自动撤回旧棋盘，群里只留最新的一张。
 - 🛡️ **不怕捣乱**：只有轮到的人能走子，手抖连点也只算一次。
 - ⏱️ **不怕拖延**：每步限时，超时自动换对方走。
@@ -41,8 +42,14 @@
     <th>⚪ 国际象棋</th>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/images/xiangqi.png" width="360" alt="中国象棋：选中马后，可走的格子亮起" /></td>
-    <td valign="top"><img src="docs/images/chess.png" width="360" alt="国际象棋：选中象后，可走的格子亮起" /></td>
+    <td valign="top"><img src="docs/images/xiangqi.png" width="360" alt="中国象棋棋盘消息" /></td>
+    <td valign="top"><img src="docs/images/chess.png" width="360" alt="国际象棋棋盘消息" /></td>
+  </tr>
+  <tr>
+    <th colspan="2">🧩 选中能过河的车，两块按钮拼成整盘</th>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/images/full-board.png" width="360" alt="选中车后拼成整盘，能走的格子亮起" /></td>
   </tr>
 </table>
 
@@ -70,6 +77,8 @@ https://github.com/yun474/astrbot_plugin_board_games
 | `/开始下棋 象棋` | 开一局中国象棋 |
 | `/开始下棋 国际象棋` | 开一局国际象棋，也可以写 `国象` |
 | `/开始下棋` | 不写类型时，弹出棋种菜单 |
+| `/翻页` | 显示另外半个棋盘的按钮，用来选已经过河的棋子 |
+| `/求和` | 请求和棋，对方同意（或也发 `/求和`）才算；走子后作废，每人每回合限一次 |
 | `/棋局` | 棋盘被聊天刷上去时，重新发一张 |
 | `/认输` | 认输；还在等人时，发起人可用它取消房间 |
 | `/战绩` | 查看自己在本群的胜 / 和 / 负 |
@@ -81,14 +90,14 @@ https://github.com/yun474/astrbot_plugin_board_games
 ## 🎮 怎么下棋
 
 1. **开局**：发送 `/开始下棋 象棋`，等群友点「加入对局」，随机分配先后手。
-2. **选子**：点**蓝框**的棋子，能走的空格会变成 `◎`，能吃的棋子会变成蓝框。
-3. **落子**：点 `◎` 或蓝框敌子。新棋盘会 @ 对方，轮到对方走。
+2. **选子**：点**蓝框**的棋子。
+3. **落子**：在同一张棋盘上点要去的格子。新棋盘会 @ 对方，轮到对方走。
 
-| 按钮 | 作用 |
-| :---: | --- |
-| `⇅` | 换到另外半个棋盘（按钮一次只放得下半盘） |
-| `取` | 取消选中 |
-| `和` | 求和，对方同意（或也点「和」）才算；走子后作废，每人每回合限一次 |
+- **过河**：选中的棋子能走到另外半边时，会自动发出另外半边的按钮，拼成整盘，这时能走的格子会标成 `◎`。新旧按钮都能点。
+- **换一枚棋子**：直接点另一枚自己的棋子。
+- **选已经过河的棋子**：点消息里的蓝字「翻页」再发送，就能看到另外半边。
+- **点错了**：选中的棋子走不到那一格时，会告诉你它能去哪。QQ 按钮发出后改不了样子，所以在原棋盘上选子不会变色。
+- **求和、认输**：同样是消息里的蓝字，点一下会填进输入框，按发送才生效。
 
 <details>
 <summary><b>⏱️ 限时规则</b></summary>
@@ -140,8 +149,9 @@ https://github.com/yun474/astrbot_plugin_board_games
 <br>
 
 - 刚装好插件：WebSocket 重载一次 QQ 平台，Webhook 检查是否订阅了 `INTERACTION_CREATE`。
-- 点的是旧按钮：每组棋盘按钮只生效一次，请点最新的那条消息。
-- 没轮到自己：棋盘只有当前行动方能点，「和」双方都能点。
+- 点的是旧棋盘：走完一步后，之前的按钮全部作废，请点最新的棋盘。
+- 点了棋子没变化：这是正常的，已经选中了，接着点落点就行。
+- 没轮到自己：棋盘只有当前行动方能点。
 
 </details>
 
