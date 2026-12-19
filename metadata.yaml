@@ -1,0 +1,10 @@
+name: astrbot_plugin_board_games
+display_name: 棋类对战
+desc: 用 QQ 官方机器人消息按钮在群里下中国象棋、国际象棋，自动撤回旧棋盘，每步限时超时换手。
+version: 0.1.0
+author: yun474
+repo: https://github.com/yun474/astrbot_plugin_board_games
+support_platforms:
+  - qq_official
+  - qq_official_webhook
+astrbot_version: ">=4.26.0"

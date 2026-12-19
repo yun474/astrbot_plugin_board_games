@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# 内部设计稿，只留本地
+DESIGN.md

@@ -1,0 +1,32 @@
+{
+  "move_timeout": {
+    "description": "每步思考时限（秒）",
+    "hint": "范围 30～95，超时会跳过这一步换对方走。再长的话，双方都离开时结算消息会因 QQ 回复时限发不出去。",
+    "type": "int",
+    "default": 90
+  },
+  "join_timeout": {
+    "description": "等待对手加入的时限（秒）",
+    "hint": "范围 30～110。超时后撤回等待卡片。",
+    "type": "int",
+    "default": 110
+  },
+  "image_width": {
+    "description": "棋盘图显示宽度（px）",
+    "hint": "范围 150～600，高度按比例计算。调小可以让整条消息更矮。",
+    "type": "int",
+    "default": 300
+  },
+  "max_active_rooms": {
+    "description": "同时进行的对局上限",
+    "hint": "所有群加起来的房间数（含等待中的）。",
+    "type": "int",
+    "default": 30
+  },
+  "allow_self_play": {
+    "description": "允许自己和自己下（调试用）",
+    "hint": "开启后发起人可以加入自己的房间，一人操作双方，不计战绩。",
+    "type": "bool",
+    "default": false
+  }
+}
