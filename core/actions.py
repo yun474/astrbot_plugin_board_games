@@ -21,8 +21,8 @@ from .views import (
     waiting_keyboard,
 )
 
-# 回执码：0 成功，4 无权限
-ACK_OK, ACK_DENIED = 0, 4
+# 回执码：0 成功，1 操作失败，3 重复操作，4 无权限；点击的反馈只靠回执，不发文字
+ACK_OK, ACK_FAILED, ACK_REPEATED, ACK_DENIED = 0, 1, 3, 4
 
 
 @dataclass
@@ -34,7 +34,7 @@ class Settings:
 
 @dataclass
 class Out:
-    slot: str  # 房间的消息槽位，或 result / text
+    slot: str  # 房间的消息槽位，或 checkmate / result / text
     text: str
     keyboard: Keyboard | None = None
     image: bool = False
@@ -53,6 +53,8 @@ class Plan:
 
 
 IDLE = Plan(changed=False)
+FAILED = Plan(ack=ACK_FAILED, changed=False)
+REPEATED = Plan(ack=ACK_REPEATED, changed=False)
 DENIED = Plan(ack=ACK_DENIED, changed=False)
 
 
@@ -71,7 +73,7 @@ def join(room: Room, user: str, now: float, s: Settings, rng: random.Random | No
     (rng or random).shuffle(pair)
     room.start({"w": pair[0], "b": pair[1]})
     room.deadline = now + s.move_timeout
-    return Plan(sends=[_board(room, start=True)], recall=room.take("waiting"))
+    return Plan(sends=_boards(room, start=True), recall=room.take("waiting"))
 
 
 def cancel(room: Room, user: str) -> Plan:
@@ -101,6 +103,10 @@ def click(room: Room, user: str, c: Click, now: float, s: Settings) -> Plan:
         return resend(room, now, s) if room.paused else IDLE
     resumed = resume(room, now, s)
     plan = _play(room, side, c, now, s)
+    tapped = c.op == "p" and plan.ack != ACK_DENIED and room.ver == c.ver
+    if tapped and not plan.sends and _incomplete(room):
+        # 超时换手只发了一条，或第二条没发出来：人回来点了棋盘，这时补齐
+        return resend(room, now, s)
     return replace(plan, changed=True) if resumed else plan
 
 
@@ -137,85 +143,35 @@ def _tap(room: Room, sq: int, now: float, s: Settings) -> Plan:
     if piece != "." and side_of(piece) == room.position.side:
         return _pick(room, sq)
     if not room.selected:
-        return IDLE
+        return FAILED
     return _land(room, room.rules.parse_square(room.selected), sq, "", now, s)
 
 
 def _pick(room: Room, sq: int) -> Plan:
-    rules = room.rules
-    legal = rules.legal_moves(room.position)
-    moves = [m for m in legal if m.frm == sq]
-    if not moves:
-        # 清掉之前的选择，免得下一下点到落点时走了别的棋子
+    name = room.rules.square_name(sq)
+    if all(m.frm != sq for m in room.rules.legal_moves(room.position)):
+        # 走不了的棋子：清掉之前的选择，免得下一下点到落点时走了别的棋子
         room.selected = ""
-        return _hint(room, texts.stuck(room, sq), "halves", "op")
-    name, crosses = rules.square_name(sq), _crosses(room, moves)
-    if name == room.selected and (room.msgs["halves"] or not crosses):
-        return IDLE  # 手抖重复点同一个棋子
+        return Plan(ack=ACK_FAILED, recall=room.take("op"))
+    if name == room.selected:
+        return REPEATED  # 已经选着它，保持选中
     room.selected = name
-    recall = room.take("halves", "hint", "op")
-    return Plan(sends=_halves(room, legal) if crosses else [], recall=recall)
-
-
-def _crosses(room: Room, moves: list[Move]) -> bool:
-    """起点或落点在另半边，需要另半边的按钮。"""
-    rules = room.rules
-    own = rules.own_rows[room.position.side]
-    return any(rules.row(sq) not in own for m in moves for sq in (m.frm, m.to))
-
-
-def _halves(room: Room, legal: list[Move]) -> list[Out]:
-    """另半边的按钮，与自己半边上下拼成正向的整盘。
-
-    新消息只能排在下面：上方的棋盘消息若是上半边（后手方），接着发下半边即可；
-    若是下半边（先手方），要先发上半边，再补发一次自己的下半边。
-    """
-    rules, pos = room.rules, room.position
-    own = rules.own_rows[pos.side]
-    rest = tuple(r for r in range(rules.height) if r not in own)
-    text = texts.selected(room, legal) if room.selected else rules.rows_name(rest)
-    blocks = [(rest, text)]
-    if pos.side == "w":
-        blocks.append((own, rules.divider))
-    return [
-        Out("halves", t, board_keyboard(rules, pos, legal, room.id, room.ver, rows, room.selected))
-        for rows, t in blocks
-    ]
-
-
-def flip(room: Room, user: str, now: float, s: Settings) -> Plan:
-    """/翻页：发出另半边的按钮，用来选已经过河的棋子。"""
-    side = room.side_of(user) if room.state == PLAYING else None
-    if side is None:
-        return DENIED
-    if room.paused:
-        return resend(room, now, s)  # 停表时棋盘可能没发出来，先重发
-    if side != room.position.side:
-        return _note(room, "还没轮到你走，不用翻页")
-    legal = room.rules.legal_moves(room.position)
-    return Plan(sends=_halves(room, legal), recall=room.take("halves"))
+    return Plan(recall=room.take("op"))
 
 
 def _land(room: Room, frm: int, to: int, promo: str, now: float, s: Settings) -> Plan:
     rules = room.rules
-    moves = [m for m in rules.legal_moves(room.position) if m.frm == frm]
-    matches = [m for m in moves if m.to == to and (not promo or m.promo == promo)]
+    matches = [
+        m for m in rules.legal_moves(room.position)
+        if m.frm == frm and m.to == to and (not promo or m.promo == promo)
+    ]
     if not matches:
-        return _hint(room, texts.targets(room, frm, moves)) if moves else IDLE
+        return FAILED  # 走不到，选中的棋子不变
     if len(matches) > 1:
         # 兵到底线：先让玩家选升变
         keyboard = promotion_keyboard(room.id, room.ver, rules.move_str(Move(frm, to)))
         return Plan(sends=[Out("op", texts.promotion(), keyboard)], recall=room.take("op"))
     return make_move(room, matches[0], now, s)
-
-
-def _hint(room: Room, text: str, *drop: str) -> Plan:
-    """提示只保留最新一条，内容相同就不重复发；drop 是要一起撤回的槽位。"""
-    recall = room.take(*drop)
-    if room.hint == text and room.msgs["hint"]:
-        return Plan(recall=recall)
-    room.hint = text
-    return Plan(sends=[Out("hint", text)], recall=room.take("hint") + recall)
 
 
 def make_move(room: Room, move: Move, now: float, s: Settings) -> Plan:
@@ -225,7 +181,7 @@ def make_move(room: Room, move: Move, now: float, s: Settings) -> Plan:
     return _next_turn(room, now, s)
 
 
-def _next_turn(room: Room, now: float, s: Settings, note: str = "") -> Plan:
+def _next_turn(room: Room, now: float, s: Settings, note: str = "", brief: bool = False) -> Plan:
     """局面变化后：判断终局，否则发下一回合的棋盘。"""
     room.ver += 1
     room.pending = None
@@ -235,23 +191,50 @@ def _next_turn(room: Room, now: float, s: Settings, note: str = "") -> Plan:
     if outcome:
         return finish(room, outcome, recall)
     room.deadline = now + s.move_timeout
-    return Plan(sends=[_board(room, note=note)], recall=recall)
+    return Plan(sends=_boards(room, note=note, brief=brief), recall=recall)
 
 
-def _board(room: Room, start: bool = False, note: str = "") -> Out:
+def _needs_full(room: Room, legal: list[Move]) -> bool:
+    """有棋子能走到另半边，或已经在另半边且能走。"""
+    rules = room.rules
+    own = rules.own_rows[room.position.side]
+    return any(rules.row(sq) not in own for m in legal for sq in (m.frm, m.to))
+
+
+def _incomplete(room: Room) -> bool:
+    """需要整盘按钮，但群里只有其中一条。"""
+    return not room.msgs["halves"] and _needs_full(room, room.rules.legal_moves(room.position))
+
+
+def _boards(room: Room, start: bool = False, note: str = "", brief: bool = False) -> list[Out]:
+    """本回合的棋盘：用不到另半边时发一条；否则发两条，上半盘带图、下半盘接在后面。
+
+    按钮一次发齐，选子和落子都不再补发。brief 为真时只发自己半边，用于超时换手。
+    """
     rules, pos = room.rules, room.position
-    keyboard = board_keyboard(
-        rules, pos, rules.legal_moves(pos), room.id, room.ver, rules.own_rows[pos.side], room.selected
-    )
-    return Out("board", texts.board(room, start, note), keyboard, image=True)
+    legal = rules.legal_moves(pos)
+    text = texts.board(room, start, note)
+
+    def keyboard(rows) -> Keyboard:
+        return board_keyboard(rules, pos, legal, room.id, room.ver, rows)
+
+    if brief or not _needs_full(room, legal):
+        return [Out("board", text, keyboard(rules.own_rows[pos.side]), image=True)]
+    middle = rules.height // 2
+    return [
+        Out("board", text, keyboard(range(middle)), image=True),
+        Out("halves", rules.divider, keyboard(range(middle, rules.height))),
+    ]
 
 
 def finish(room: Room, outcome: Outcome, recall: list[str] | None = None, record: bool = True) -> Plan:
     room.ver += 1
     room.pending = None
     recall = (recall or []) + room.take(*TRANSIENT)
+    # 将死先单独亮相，再宣布胜负；认输、超时、困毙等不触发
+    mate = [Out("checkmate", texts.CHECKMATE)] if outcome.reason == "将死" else []
     return Plan(
-        sends=[Out("result", texts.result(room, outcome), image=True)],
+        sends=[*mate, Out("result", texts.result(room, outcome), image=True)],
         recall=recall,
         outcome=outcome,
         record=record,
@@ -269,7 +252,8 @@ def timeout(room: Room, now: float, s: Settings) -> Plan:
         return finish(room, Outcome(other(side), "超时"))
     room.push(rules.pass_turn(pos), PASS, "超时跳过")
     room.timeouts[side] += 1
-    return _next_turn(room, now, s, note=texts.timeout_note(room, side))
+    # QQ 同一条消息最多回复 5 次：走子 2 条 + 双方各超时一次 + 结算，超时只能各发 1 条
+    return _next_turn(room, now, s, note=texts.timeout_note(room, side), brief=True)
 
 
 # ---------- 认输、求和 ----------
@@ -327,10 +311,7 @@ def resend(room: Room, now: float, s: Settings) -> Plan:
         return IDLE
     resume(room, now, s)
     # 选中的棋子记在房间里，观众发 /棋局 也不会打断行动方
-    sends = [_board(room)]
-    if room.msgs["halves"]:
-        sends += _halves(room, room.rules.legal_moves(room.position))
-    return Plan(sends=sends, recall=room.take("board", "halves", "hint", "notes"))
+    return Plan(sends=_boards(room), recall=room.take("board", "halves", "notes"))
 
 
 def admin_end(room: Room) -> Plan:

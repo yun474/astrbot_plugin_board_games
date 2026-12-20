@@ -71,10 +71,6 @@ class XiangqiRules(Rules):
     def square_name(self, sq: int) -> str:
         return "abcdefghi"[sq % W] + str(sq // W + 1)
 
-    def display_square(self, sq: int) -> str:
-        # 象棋坐标与棋盘图一致，用大写列名，如 H8
-        return self.square_name(sq).upper()
-
     def parse_square(self, name: str) -> int:
         col = "abcdefghi".index(name[0].lower())
         row = int(name[1:]) - 1

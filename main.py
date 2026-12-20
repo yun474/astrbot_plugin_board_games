@@ -127,12 +127,6 @@ class BoardGames(Star):
             self._group(event), str(event.message_obj.message_id), event.bot.api, make_plan
         )
 
-    @filter.command("翻页")
-    async def flip(self, event: AstrMessageEvent):
-        """把按钮换到另外半个棋盘"""
-        user, settings = event.get_sender_id(), self.manager.settings
-        await self._act(event, lambda room: actions.flip(room, user, time.time(), settings))
-
     @filter.command("求和")
     async def draw(self, event: AstrMessageEvent):
         """请求和棋；对方已求和时视为同意"""

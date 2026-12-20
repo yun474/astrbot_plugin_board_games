@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from urllib.parse import quote
 
-from .games import GAMES, Move, Outcome
+from .games import GAMES, Outcome
 from .room import Room
 
 
@@ -26,7 +26,15 @@ def cmd_input(text: str, show: str) -> str:
     )
 
 
-ACTIONS = " · ".join(cmd_input(f"/{name}", name) for name in ("翻页", "求和", "认输"))
+ACTIONS = " · ".join(cmd_input(f"/{name}", name) for name in ("求和", "认输"))
+
+# 将军、将死的哥特体。真机实测：QQ 只在 Markdown 消息里渲染公式，
+# 不支持 \\[4pt]、\rule[..] 这类方括号参数，红线用粗横线字符代替
+CHECK = r"$\textcolor{#C0392B}{\boldsymbol{\mathfrak{Check}}}$ · 将军"
+CHECKMATE = (
+    r"$${\Huge\pmb{\mathfrak{Checkmate}}}$$" "\n\n"
+    r"$$\textcolor{#C0392B}{\text{━━  将 死  ━━}}$$"
+)
 
 
 def waiting(room: Room) -> str:
@@ -54,33 +62,12 @@ def board(room: Room, start: bool = False, note: str = "") -> str:
         f"{rules.side_names['b']} {rules.count(pos, 'b')} 子"
     ]
     second = note or (f"上步 {room.notations[-1]}" if room.notations else "")
-    if rules.in_check(pos):
-        second = (second + " ⚠️将军").strip()
     if second:
         lines.append(second)
+    if rules.in_check(pos):
+        lines.append(CHECK)
     lines += [f"👉 {at(mover)} 走棋 · ⏱ {clock(room.deadline)} 前", ACTIONS]
     return "\n".join(lines)
-
-
-def _piece(room: Room, sq: int) -> str:
-    return f"{room.rules.label(room.position.board[sq])} {room.rules.display_square(sq)}"
-
-
-def selected(room: Room, legal: list[Move]) -> str:
-    sq = room.rules.parse_square(room.selected)
-    count = len({m.to for m in legal if m.frm == sq})
-    return f"已选 {_piece(room, sq)} · 可走 {count} 处"
-
-
-def targets(room: Room, sq: int, moves: list[Move]) -> str:
-    """点了走不到的格子：告诉玩家选中的棋子能去哪。"""
-    names = [room.rules.display_square(t) for t in sorted({m.to for m in moves})]
-    more = f" 等 {len(names)} 处" if len(names) > 12 else ""
-    return f"{_piece(room, sq)} 可走 {'、'.join(names[:12])}{more}"
-
-
-def stuck(room: Room, sq: int) -> str:
-    return f"{_piece(room, sq)} 现在走不了，换一个蓝框棋子"
 
 
 def promotion() -> str:
@@ -149,10 +136,9 @@ def help_text(move_timeout: int) -> str:
         "1. 点**蓝框**棋子，选中它",
         "2. 在同一棋盘上点落点，走过去",
         "",
-        "能过河的棋子选中后，会自动拼出整盘按钮；走错了会提示能走哪里",
+        "棋子用得到对面时，会分两条发出整盘按钮，两条可以配合着点；想换棋子直接点另一枚",
         "",
         "## 📋 更多指令",
-        f"- {_cmd('/翻页')} 显示另半盘按钮，选过了河的棋子用",
         f"- {_cmd('/求和')} 请求和棋",
         f"- {_cmd('/棋局')} 重发棋盘",
         f"- {_cmd('/认输')} 认输或取消等待",

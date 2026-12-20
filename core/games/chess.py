@@ -80,7 +80,7 @@ class ChessRules(Rules):
         "k": "王", "q": "后", "r": "车", "b": "象", "n": "马", "p": "兵",
     }
     own_rows = {"w": (3, 4, 5, 6, 7), "b": (0, 1, 2, 3, 4)}
-    divider = "第 5–1 行"
+    divider = "第 4–1 行"
 
     # ---------- 坐标与 FEN ----------
     def square_name(self, sq: int) -> str:

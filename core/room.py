@@ -9,11 +9,11 @@ from .games import GAMES, Move, Rules
 
 WAITING, PLAYING = "waiting", "playing"
 # 回合内会被撤回的消息槽位
-TRANSIENT = ("board", "halves", "op", "hint", "req", "notes")
+TRANSIENT = ("board", "halves", "op", "req", "notes")
 
 
 def new_msgs() -> dict[str, Any]:
-    return {"waiting": "", "board": "", "halves": [], "op": "", "hint": "", "req": "", "notes": []}
+    return {"waiting": "", "board": "", "halves": [], "op": "", "req": "", "notes": []}
 
 
 @dataclass
@@ -36,7 +36,6 @@ class Room:
     pending: dict[str, Any] | None = None  # 挂着的求和请求 {"id", "kind": "draw", "by"}
     req_seq: int = 0
     selected: str = ""  # 行动方选中的格子
-    hint: str = ""  # 当前提示消息的文字，同样的提示不重复发
     msgs: dict[str, Any] = field(default_factory=new_msgs)
     reply: dict[str, Any] | None = None  # 回复凭证，见 qq/sender.py
     # 运行时缓存，不持久化

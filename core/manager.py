@@ -134,17 +134,26 @@ class GameManager:
         if room is None or room.group != group or not user:
             await self._ack(api, iid, 0)  # 房间已结束：只回执
             return
-        # 先回执再干活：前一个操作可能正在传图发消息，不能让这次点击一直转圈
         if not self._may_click(room, user, click):
             await self._ack(api, iid, DENIED.ack)
             return
-        await self._ack(api, iid, 0)
-        async with self.lock(room.id):
+        # 前一个操作正在传图发消息时先回执，不让这次点击一直转圈；
+        # 平时先判断再回执，走不到、重复选子等结果由 QQ 直接提示
+        lock = self.lock(room.id)
+        acked = lock.locked()
+        if acked:
+            # 放后台发：等回执再排队的话，后一次点击会插到前面，走错棋
+            self._spawn(self._ack(api, iid, 0))
+        async with lock:
             if self.rooms.get(room.id) is not room:
+                if not acked:
+                    await self._ack(api, iid, 0)
                 return
             plan = actions.click(room, user, click, time.time(), self.settings)
-            if plan.ack == 0:
-                # 有效点击都刷新回复凭证，超时换手时用最新的
+            if not acked:
+                await self._ack(api, iid, plan.ack)
+            if plan.ack != DENIED.ack:
+                # 对局双方的点击都刷新回复凭证（点错也算），超时换手时用最新的
                 event_id = str(getattr(interaction, "event_id", "") or iid)
                 room.reply = sender.new_ctx("event", event_id)
             await self.execute(room, plan, api)
@@ -179,9 +188,10 @@ class GameManager:
                 room.store(out.slot, msg_id)
             else:
                 sent_all = False
-                if out.slot == "board":
-                    # 行动方看不到新棋盘：停表，等有人点棋盘或发 /棋局，不冤枉判负
+                if out.slot in ("board", "halves"):
+                    # 行动方看不到完整棋盘：停表，等有人点棋盘或发 /棋局，不冤枉判负
                     room.paused = True
+                    break  # 上半盘没发出去时，不单独发下半盘
         # 新消息没发出去时不撤旧消息，免得群里连一张棋盘都没有；对局已结束则一定要撤
         if (sent_all or plan.remove) and plan.recall:
             if plan.fallback:
